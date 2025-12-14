@@ -1,0 +1,5 @@
+*.sfc
+newmap_data.ccs
+map_tiles.map
+patched*
+summary.txt
