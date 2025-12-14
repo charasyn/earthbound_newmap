@@ -11,11 +11,51 @@ import newmap_data
 define CACHED_MAP_BLOCK_X = 0x2888
 define CACHED_MAP_BLOCK_Y = 0x288A
 define CACHED_MAP_BLOCK_ID = 0x288C
-ROM[0xC0A185] = {
+
+define local_Xpos = 0x00
+define local_Tmp = 0x02
+define local_PtrALo = 0x02
+define local_PtrAHi = 0x04
+define local_PtrBLo = 0x06
+define local_PtrBHi = 0x08
+ROM[0xC0A156] = {
+    // Function prologue - we align to the page boundary and also we preserve
+    // A's value by transferring to Y instead of pushing to the stack.
+    REP(0x31)
+    PHD
+    TAY // Y = Xpos
+    TDC
+    ADC_i(-10)
+    AND_i(0xFF00)
+    TCD
+
+    // Take (Xpos | Ypos) and if negative, return -1
+    STY_d(local_Xpos)
+    TXA
+    ORA_d(local_Xpos)
+    BPL(5) // UNKNOWN0
+        LDA_i(0xFFFF)
+        PLD
+        RTS
+
+//UNKNOWN0:
+    // Check if we are trying to get the last return result of this function,
+    // and if so, return the cached value.
+    CPY_a(CACHED_MAP_BLOCK_X)
+    BNE(10) // UNKNOWN1
+    CPX_a(CACHED_MAP_BLOCK_Y)
+    BNE(5) // UNKNOWN1
+        LDA_a(CACHED_MAP_BLOCK_ID)
+        PLD
+        RTS
+
+//UNKNOWN1:
+    STY_a(CACHED_MAP_BLOCK_X)
+    STX_a(CACHED_MAP_BLOCK_Y)
+
     // Current state:
-    // $00 = X-coordinate
-    // $02 = Y-coordinate
-    // X = also Y-coordinate
+    // DP[local_Xpos] = X-coordinate
+    // X = Y-coordinate
     TXA
 
     // Index the MapSectorRowStart table with (Y>>2) to get the pointer to the
@@ -24,41 +64,43 @@ ROM[0xC0A185] = {
     AND_i(0xFFFC)
     CLC
     ADC_i(short [0] MapSectorRowStart)
-    STA_d(0x06)
+    STA_d(local_PtrALo)
     LDA_i(short [1] MapSectorRowStart)
-    STA_d(0x08)
+    STA_d(local_PtrAHi)
 
     // Load the pointer from the table. This will point to where the map data
     // is defined for this row of sectors.
+    LDA_dl(local_PtrALo)
+    STA_d(local_PtrBLo)
     LDY_i(2)
-    LDA_dly(0x06)
-    TAY
-    LDA_dl(0x06)
-    STA_d(0x06)
-    STY_d(0x08)
+    LDA_dly(local_PtrALo)
+    STA_d(local_PtrBHi)
 
     // Compute offset into jump table based on lower two bits of Y position
-    // (which row of the sector is being loaded) and store in X register
-    LDA_d(0x02)
+    // (which row of the sector is being loaded) and store in X register.
+    // Yes, it's faster to get this from the global variable than to save it as
+    // a local variable - this is because we only use the value once.
+    // Saving to locals costs 28 master cycles but only saves 6.
+    LDA_a(CACHED_MAP_BLOCK_Y)
     AND_i(0x0003)
     ASL
     TAX // X register = (Ypos & 3) << 1
 
     // Compute offset from the pointer loaded earlier in order to get high byte
     LDA_i(0x4000)
-    ORA_d(0x00)
+    ORA_d(local_Xpos)
     // A = 4 << 12 | Xpos
     TAY
 
     // Load high byte from map data block, and then get the relevant bits
-    LDA_dly(0x06)
-    JMP_ix(0xC0A1B2) // jumpTable
+    LDA_dly(local_PtrBLo)
+    JMP_ix(0xC0A1B0) // jumpTable
 
 //jumpTable:
-    short 0xC0A1C3 // jumpShiftBy0
-    short 0xC0A1C1 // jumpShiftBy2
-    short 0xC0A1BF // jumpShiftBy4
-    short 0xC0A1BA // jumpShiftBy6
+    short 0xC0A1C1 // jumpShiftBy0
+    short 0xC0A1BF // jumpShiftBy2
+    short 0xC0A1BD // jumpShiftBy4
+    short 0xC0A1B8 // jumpShiftBy6
 
 //jumpShiftBy6:
     ASL
@@ -77,7 +119,7 @@ ROM[0xC0A185] = {
     // Now we should have the two highest-order bits of the metatile value.
     // Put these in the high word and store it for later.
     XBA
-    STA_d(0x04)
+    STA_d(local_Tmp) // this shares memory with PtrA but we're done with that
 
     // From earlier: X register = (Ypos & 3) << 1
     TXA
@@ -85,15 +127,15 @@ ROM[0xC0A185] = {
     ASL
     ASL
     ASL
-    ORA_d(0x00)
+    ORA_d(local_Xpos)
     // A = (Ypos & 3) << 12 | Xpos
     TAY
     // Load the lower byte from its table, and combine it with the upper bits
     // which we obtained earlier.
-    LDA_dly(0x06)
+    LDA_dly(local_PtrBLo)
     AND_i(0x00FF)
-    ORA_d(0x04)
-    // Update the cache and return
+    ORA_d(local_Tmp)
+    // Update the cache and return.
     STA_a(CACHED_MAP_BLOCK_ID)
     PLD
     RTS
@@ -104,5 +146,5 @@ ROM[0xC0A185] = {
     RTS RTS RTS RTS
     RTS RTS RTS RTS
     RTS RTS RTS RTS
-    RTS
+    RTS RTS RTS
 }
